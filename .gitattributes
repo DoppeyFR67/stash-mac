@@ -1,0 +1,4 @@
+# Store text with LF in the repository, whatever the platform it was edited on.
+* text=auto eol=lf
+*.png binary
+*.wav binary

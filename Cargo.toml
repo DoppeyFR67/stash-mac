@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/history", "crates/gif", "crates/geom", "app", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+stash-history = { path = "crates/history" }
+stash-gif = { path = "crates/gif" }
+stash-geom = { path = "crates/geom" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+sha1 = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+debug = "line-tables-only"
+lto = "thin"
+codegen-units = 4
+panic = "unwind"

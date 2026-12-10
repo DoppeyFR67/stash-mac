@@ -1,0 +1,10 @@
+[package]
+name = "stash-gif"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+gif = "0.14"
