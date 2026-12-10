@@ -4,6 +4,7 @@ use crate::item::{ClipItem, ClipKind, Timestamp};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Unpinned items kept; older unpinned items are dropped on insert. Pinned items never count or expire.
@@ -72,7 +73,7 @@ pub struct AddOutcome {
     /// `add_image` the caller must delete the PNG it just wrote for the rejected item.
     pub touched: bool,
     /// Unpinned items pushed out by the retention limit; the caller deletes their PNGs.
-    pub removed: Vec<ClipItem>,
+    pub removed: Vec<Arc<ClipItem>>,
 }
 
 /// True for text worth storing: not whitespace-only and at most `MAX_TEXT_CHARS`.
@@ -89,7 +90,7 @@ pub fn image_within_limit(width: u32, height: u32) -> bool {
 /// anything changed since the last successful save.
 #[derive(Debug, Default)]
 pub struct History {
-    items: Vec<ClipItem>,
+    items: Vec<Arc<ClipItem>>,
     revision: u64,
     saved_revision: AtomicU64,
 }
@@ -115,12 +116,17 @@ impl History {
 
     /// A clean (not dirty) history holding `items` as given (newest first).
     pub fn from_items(items: Vec<ClipItem>) -> History {
-        History { items, revision: 0, saved_revision: AtomicU64::new(0) }
+        History { items: items.into_iter().map(Arc::new).collect(), revision: 0, saved_revision: AtomicU64::new(0) }
     }
 
     /// The `history.json` bytes: a compact JSON array in the Windows schema.
     pub fn to_json(&self) -> Vec<u8> {
-        serde_json::to_vec(&self.items).expect("ClipItem serialization cannot fail")
+        items_to_json(&self.items)
+    }
+
+    /// Cheap copy of the current state for a background save: (revision, items). O(n) refcount bumps.
+    pub fn snapshot(&self) -> (u64, Vec<Arc<ClipItem>>) {
+        (self.revision, self.items.clone())
     }
 
     /// Writes `<path>.tmp` then renames it over `path`, and marks the revision that was written as saved.
@@ -151,7 +157,7 @@ impl History {
         self.revision += 1;
     }
 
-    pub fn items(&self) -> &[ClipItem] {
+    pub fn items(&self) -> &[Arc<ClipItem>] {
         &self.items
     }
 
@@ -164,7 +170,7 @@ impl History {
     }
 
     pub fn get(&self, id: &str) -> Option<&ClipItem> {
-        self.items.iter().find(|i| i.id == id)
+        self.items.iter().find(|i| i.id == id).map(|a| &**a)
     }
 
     pub fn index_of(&self, id: &str) -> Option<usize> {
@@ -173,8 +179,8 @@ impl History {
 
     /// Puts `item` at the top, then drops every unpinned item past the 500th. The dropped items are returned
     /// (newest of them first) so the caller can delete their PNGs.
-    pub fn insert(&mut self, item: ClipItem) -> Vec<ClipItem> {
-        self.items.insert(0, item);
+    pub fn insert(&mut self, item: ClipItem) -> Vec<Arc<ClipItem>> {
+        self.items.insert(0, Arc::new(item));
         self.bump();
         let unpinned = self.items.iter().filter(|i| !i.pinned).count();
         if unpinned <= MAX_UNPINNED {
@@ -221,7 +227,7 @@ impl History {
     }
 
     fn touch_index(&mut self, index: usize, now: Timestamp) {
-        self.items[index].created = now;
+        Arc::make_mut(&mut self.items[index]).created = now;
         self.items[..=index].rotate_right(1);
         self.bump();
     }
@@ -269,7 +275,7 @@ impl History {
     }
 
     /// Deletes an item and returns it (so its PNG can be deleted).
-    pub fn remove(&mut self, id: &str) -> Option<ClipItem> {
+    pub fn remove(&mut self, id: &str) -> Option<Arc<ClipItem>> {
         let index = self.index_of(id)?;
         self.bump();
         Some(self.items.remove(index))
@@ -278,7 +284,7 @@ impl History {
     /// Flips `Pinned`; returns the new state, or `None` for an unknown id.
     pub fn toggle_pin(&mut self, id: &str) -> Option<bool> {
         let index = self.index_of(id)?;
-        let item = &mut self.items[index];
+        let item = Arc::make_mut(&mut self.items[index]);
         item.pinned = !item.pinned;
         let pinned = item.pinned;
         self.bump();
@@ -286,7 +292,7 @@ impl History {
     }
 
     /// Removes every unpinned item and returns them (in list order) so their PNGs can be deleted.
-    pub fn clear_unpinned(&mut self) -> Vec<ClipItem> {
+    pub fn clear_unpinned(&mut self) -> Vec<Arc<ClipItem>> {
         if self.items.iter().all(|i| i.pinned) {
             return Vec::new();
         }
@@ -306,6 +312,13 @@ impl History {
             .map(|(idx, _)| idx)
             .collect()
     }
+}
+
+/// The `history.json` bytes for `items` (callable off the main thread on a `snapshot`).
+pub fn items_to_json(items: &[Arc<ClipItem>]) -> Vec<u8> {
+    // Vec<&ClipItem> serialises identically to Vec<ClipItem>, without serde's "rc" feature.
+    let refs: Vec<&ClipItem> = items.iter().map(|a| &**a).collect();
+    serde_json::to_vec(&refs).expect("ClipItem serialization cannot fail")
 }
 
 /// Writes `bytes` to `<path>.tmp` and renames it over `path`. Usable from a background thread with the bytes

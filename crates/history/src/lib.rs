@@ -56,7 +56,7 @@ pub use html::html_fragment;
 pub use item::{ClipItem, ClipKind, Timestamp, format_timestamp, now_local, parse_timestamp};
 pub use store::{
     AddOutcome, Filter, History, MAX_IMAGE_PIXELS, MAX_RICH_CHARS, MAX_TEXT_CHARS, MAX_UNPINNED, image_within_limit,
-    is_storable_text, write_atomic,
+    is_storable_text, items_to_json, write_atomic,
 };
 
 #[cfg(test)]
