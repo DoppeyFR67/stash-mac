@@ -137,7 +137,7 @@ impl History {
         Ok(())
     }
 
-    /// Bumped by every change. A background writer snapshots `to_json()` together with this value and calls
+    /// Bumped by every change. A background writer gets it together with the items from `snapshot()` and calls
     /// `mark_saved` with it after a successful `write_atomic`.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -322,7 +322,7 @@ pub fn items_to_json(items: &[Arc<ClipItem>]) -> Vec<u8> {
 }
 
 /// Writes `bytes` to `<path>.tmp` and renames it over `path`. Usable from a background thread with the bytes
-/// of `History::to_json`.
+/// of `History::to_json` or `items_to_json`.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir)?;

@@ -21,17 +21,18 @@
 //! - `History`:
 //!   - `new()`, `from_items(Vec<ClipItem>)`, `load(&Path) -> Result<History, String>` (missing file = empty),
 //!     `to_json() -> Vec<u8>`, `save_atomic(&Path) -> io::Result<()>`;
-//!   - `insert(item) -> Vec<ClipItem>` (returns trimmed unpinned items), `touch(hash, now) -> bool`,
-//!     `touch_top_text(text, now) -> bool`, `remove(id) -> Option<ClipItem>`, `toggle_pin(id) -> Option<bool>`,
-//!     `clear_unpinned() -> Vec<ClipItem>`, `filtered(filter, query) -> Vec<usize>`;
-//!   - `items() -> &[ClipItem]`, `get(id)`, `index_of(id)`, `len()`, `is_empty()`;
+//!   - `insert(item) -> Vec<Arc<ClipItem>>` (returns trimmed unpinned items), `touch(hash, now) -> bool`,
+//!     `touch_top_text(text, now) -> bool`, `remove(id) -> Option<Arc<ClipItem>>`, `toggle_pin(id) -> Option<bool>`,
+//!     `clear_unpinned() -> Vec<Arc<ClipItem>>`, `filtered(filter, query) -> Vec<usize>`;
+//!   - `items() -> &[Arc<ClipItem>]`, `get(id)`, `index_of(id)`, `len()`, `is_empty()`;
 //!   - change tracking: `revision() -> u64`, `is_dirty() -> bool`, `mark_saved(revision)`; for background
-//!     writes take `(revision(), to_json())` on the owning thread, call `write_atomic(path, &bytes)` on the
-//!     worker, then `mark_saved(revision)`;
+//!     writes take `snapshot() -> (u64, Vec<Arc<ClipItem>>)` on the owning thread, call
+//!     `items_to_json(&items)` and `write_atomic(path, &bytes)` on the worker, then `mark_saved(revision)`;
 //!   - convenience for the watcher: `add_text(text, html, rtf, app, exe, now) -> AddOutcome`,
 //!     `add_files(files, app, exe, now) -> AddOutcome`, `add_image(item, now) -> AddOutcome`
 //!     (`AddOutcome { touched, removed }`; for `add_image`, `touched` means "delete the new PNG").
-//! - `write_atomic(path, bytes)`, `is_storable_text(&str)`, `image_within_limit(w, h)`.
+//! - `items_to_json(&[Arc<ClipItem>]) -> Vec<u8>`, `write_atomic(path, bytes)`, `is_storable_text(&str)`,
+//!   `image_within_limit(w, h)`.
 //! - Constants: `MAX_UNPINNED = 500`, `MAX_TEXT_CHARS = 10_000_000`, `MAX_RICH_CHARS = 2_000_000`,
 //!   `MAX_IMAGE_PIXELS = 120_000_000`.
 //!
