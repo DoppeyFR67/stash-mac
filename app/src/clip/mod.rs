@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -53,6 +53,10 @@ pub struct Clip {
     last_count: Cell<isize>,
     reader: mpsc::Sender<Source>,
     save_scheduled: Cell<bool>,
+    /// A background save is running; a new one waits for it (no overtaking renames, one `.tmp` writer).
+    save_running: Cell<bool>,
+    /// The running (or last) background save; gives its revision once it is on disk. `save_now` waits for it.
+    save_worker: RefCell<Option<std::thread::JoinHandle<Option<u64>>>>,
     thumbs: RefCell<Thumbs>,
     icons: RefCell<HashMap<String, Option<Retained<NSImage>>>>,
 }
@@ -91,6 +95,8 @@ impl Clip {
             last_count: Cell::new(pboard::change_count()),
             reader: tx,
             save_scheduled: Cell::new(false),
+            save_running: Cell::new(false),
+            save_worker: RefCell::new(None),
             thumbs: RefCell::new(Thumbs::default()),
             icons: RefCell::new(HashMap::new()),
         });
@@ -186,7 +192,7 @@ impl Clip {
     }
 
     /// Delete the PNGs and cached thumbnails of removed items.
-    fn forget(&self, removed: &[ClipItem]) {
+    fn forget(&self, removed: &[Arc<ClipItem>]) {
         if removed.is_empty() {
             return;
         }
@@ -217,20 +223,48 @@ impl Clip {
 
     fn save_in_background(&self) {
         self.save_scheduled.set(false);
-        let h = self.history.borrow();
-        if !h.is_dirty() {
+        if self.save_running.get() {
+            self.schedule_save(); // try again after SAVE_DELAY
             return;
         }
-        let (rev, json) = (h.revision(), h.to_json());
-        std::thread::spawn(move || match stash_history::write_atomic(&paths::history(), &json) {
-            Ok(()) => on_main(move || app::with(|a| a.clip().history.borrow().mark_saved(rev))),
-            Err(e) => tracing::warn!("saving history failed: {e}"),
+        let (rev, items) = {
+            let h = self.history.borrow();
+            if !h.is_dirty() {
+                return;
+            }
+            h.snapshot()
+        };
+        self.save_running.set(true);
+        let worker = std::thread::spawn(move || {
+            let json = stash_history::items_to_json(&items);
+            let result = stash_history::write_atomic(&paths::history(), &json);
+            if let Err(e) = &result {
+                tracing::warn!("saving history failed: {e}");
+            }
+            let saved = result.is_ok().then_some(rev);
+            on_main(move || {
+                app::with(|a| {
+                    let clip = a.clip();
+                    clip.save_running.set(false);
+                    if let Some(rev) = saved {
+                        clip.history.borrow().mark_saved(rev);
+                    }
+                })
+            });
+            saved
         });
+        self.save_worker.replace(Some(worker));
     }
 
     /// Synchronous save on quit (skipped when nothing changed).
     pub fn save_now(&self) {
+        // Let a running background save finish first, or its older list could land on top of this one.
+        let worker = self.save_worker.take();
+        let saved = worker.and_then(|w| w.join().ok().flatten());
         let h = self.history.borrow();
+        if let Some(rev) = saved {
+            h.mark_saved(rev);
+        }
         if h.is_dirty() {
             match h.save_atomic(&paths::history()) {
                 Ok(()) => h.mark_saved(h.revision()),

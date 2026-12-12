@@ -276,7 +276,7 @@ fn touch_moves_to_top_and_updates_created_only() {
     assert_eq!(items, ["a", "c", "b"]);
     let a_after = &h.items()[0];
     assert_eq!(a_after.created, later);
-    assert_eq!(ClipItem { created: a_before.created, ..a_after.clone() }, a_before);
+    assert_eq!(ClipItem { created: a_before.created, ..(**a_after).clone() }, a_before);
 
     assert!(!h.touch("Tnope", later));
     assert!(!h.touch("", later));
@@ -762,4 +762,19 @@ fn html_fragment_leaves_other_strings_alone() {
     for s in ["<p>hi</p>", "", "Version", "plain text", "  Version:0.9\r\n"] {
         assert_eq!(html_fragment(s), s);
     }
+}
+
+#[test]
+fn snapshot_is_isolated_from_later_changes() {
+    let mut h = History::new();
+    h.add_text("a".into(), None, None, None, None, now());
+    let (rev, snap) = h.snapshot();
+    let before = items_to_json(&snap);
+    let id = snap[0].id.clone();
+    h.toggle_pin(&id);
+    assert!(!snap[0].pinned, "snapshot must not see the pin");
+    assert!(h.items()[0].pinned);
+    assert_eq!(items_to_json(&snap), before);
+    assert!(rev < h.revision());
+    assert_eq!(h.to_json(), items_to_json(h.items()));
 }

@@ -95,7 +95,7 @@ This spec is derived from the Windows source (`Stash/`, cited as `file:line`). T
 - **ClearUnpinned:** removes every unpinned item and its PNG.
 
 ### Persistence
-- **Save:** 600 ms debounce. Snapshot on the UI thread, write in the background atomically: `history.json.tmp`, then rename.
+- **Save:** 600 ms debounce. Snapshot on the UI thread (Mac: shared `Arc` items, no serialization), serialize and write in the background atomically: `history.json.tmp`, then rename. One background write at a time; a save requested meanwhile is rescheduled.
 - **Exit:** wait for an in-flight write; skip the save if nothing changed.
 - **`history.json`:** a JSON array, PascalCase, enums as numbers, nulls written. Field order:
   `Id` (32-hex), `Kind` (0 Text, 1 Image, 2 Files), `Text`, `Html`, `Rtf`, `ImageFile` (`"<Id>.png"`), `ImageWidth`, `ImageHeight`, `Files` (string[]), `Created` (ISO-8601, local with offset), `SourceApp`, `SourceExe`, `Hash`, `Pinned`.
